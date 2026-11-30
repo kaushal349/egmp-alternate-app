@@ -137,8 +137,10 @@ export class BluelinkUSA extends Bluelink {
     let vin = this.vin
     if (!vin && this.cache) vin = this.cache.car.vin
 
+    // Keep RFC 3986 path sub-delims '@' and '+' literal as required by Hyundai USA
+    const safeUsername = encodeURI(this.config.auth.username).replace(/[/?#]/g, (c) => encodeURIComponent(c))
     const resp = await this.request({
-      url: this.apiDomain + `ac/v2/enrollment/details/${encodeURIComponent(this.config.auth.username)}`,
+      url: this.apiDomain + `ac/v2/enrollment/details/${safeUsername}`,
       validResponseFunction: this.requestResponseValid.bind(this),
     })
 

@@ -309,7 +309,7 @@ describe('BluelinkUSA & security hardening', () => {
     }) as any
 
     await BluelinkUSA.init(plusEmailConfig, true)
-    expect(fetchedUrls.some((u) => u.includes('driver%2Bev%40example.com'))).toBe(true)
+    expect(fetchedUrls.some((u) => u.includes('ac/v2/enrollment/details/driver+ev@example.com'))).toBe(true)
 
     const allLogs = logSpy.mock.calls.map((args) => args.join(' ')).join('\n')
     expect(allLogs).not.toContain('driver+ev@example.com')
