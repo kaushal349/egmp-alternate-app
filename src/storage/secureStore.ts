@@ -1,5 +1,5 @@
 // Secure storage adapter
-// Uses expo-secure-store on native, falls back to AsyncStorage on web/unsupported
+// Uses expo-secure-store on native; AsyncStorage is only used on web
 
 import { Platform } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -15,7 +15,14 @@ if (Platform.OS !== 'web') {
   }
 }
 
+function assertStorageAvailable(): void {
+  if (Platform.OS !== 'web' && !SecureStore) {
+    throw new Error('Secure storage (expo-secure-store) is unavailable on this device')
+  }
+}
+
 export async function storageGet(key: string): Promise<string | null> {
+  assertStorageAvailable()
   if (SecureStore) {
     return await SecureStore.getItemAsync(key)
   }
@@ -23,6 +30,7 @@ export async function storageGet(key: string): Promise<string | null> {
 }
 
 export async function storageSet(key: string, value: string): Promise<void> {
+  assertStorageAvailable()
   if (SecureStore) {
     await SecureStore.setItemAsync(key, value)
   } else {
@@ -31,6 +39,7 @@ export async function storageSet(key: string, value: string): Promise<void> {
 }
 
 export async function storageContains(key: string): Promise<boolean> {
+  assertStorageAvailable()
   if (SecureStore) {
     return (await SecureStore.getItemAsync(key)) !== null
   }
@@ -38,6 +47,7 @@ export async function storageContains(key: string): Promise<boolean> {
 }
 
 export async function storageRemove(key: string): Promise<void> {
+  assertStorageAvailable()
   if (SecureStore) {
     await SecureStore.deleteItemAsync(key)
   } else {

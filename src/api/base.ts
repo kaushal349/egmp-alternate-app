@@ -61,6 +61,48 @@ export function parseUrlParams(url: string): Record<string, string> {
   return params
 }
 
+const SENSITIVE_KEY_PATTERN =
+  /pass(word)?|pin|secret|token|cookie|authorization|authentication|session|sid/i
+
+function redactValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => redactValue(item))
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = SENSITIVE_KEY_PATTERN.test(k) ? '[REDACTED]' : redactValue(v)
+    }
+    return out
+  }
+  return value
+}
+
+function redactBody(body: string): string {
+  try {
+    return JSON.stringify(redactValue(JSON.parse(body)))
+  } catch {
+    // Redact form-encoded key=value pairs if body is not JSON
+    return body.replace(
+      /([^&=]*(?:pass(?:word)?|pin|secret|token|cookie)[^&=]*)=([^&]*)/gi,
+      '$1=[REDACTED]',
+    )
+  }
+}
+
+function redactUrl(url: string): string {
+  const qIdx = url.indexOf('?')
+  if (qIdx === -1) return url
+  const base = url.slice(0, qIdx)
+  const query = url
+    .slice(qIdx + 1)
+    .replace(
+      /([^&=]*(?:pass(?:word)?|pin|secret|token|code|cookie)[^&=]*)=([^&]*)/gi,
+      '$1=[REDACTED]',
+    )
+  return `${base}?${query}`
+}
+
 export function isNotEmptyObject(obj: Record<string, any>): boolean {
   return obj != null && !(Object.keys(obj).length === 0 && obj.constructor === Object)
 }
@@ -171,8 +213,8 @@ export class Bluelink {
 
   protected getTimeZone(): string {
     const offset = new Date().getTimezoneOffset()
-    const o = Math.abs(offset)
-    return (offset < 0 ? '+' : '-') + ('0' + Math.floor(o / 60)).slice(-1)
+    const hours = Math.floor(Math.abs(offset) / 60)
+    return (offset <= 0 ? '+' : '-') + String(hours)
   }
 
   protected getTimeZoneFull(): string {
@@ -212,7 +254,7 @@ export class Bluelink {
       lastStatusCheck: Date.now(),
       lastRemoteStatusCheck: forceUpdate ? Date.now() : lastRemoteCheck.getTime(),
       isCharging: this.cache ? this.cache.status.isCharging : false,
-      isPluggedIn: this.cache ? this.cache.status.isCharging : false,
+      isPluggedIn: this.cache ? this.cache.status.isPluggedIn : false,
       chargingPower: this.cache ? this.cache.status.chargingPower : 0,
       remainingChargeTimeMins: this.cache ? this.cache.status.remainingChargeTimeMins : 0,
       range: this.cache ? this.cache.status.range : 0,
@@ -396,13 +438,13 @@ export class Bluelink {
     }
 
     this.debugLastRequest = {
-      url: props.url,
+      url: redactUrl(props.url),
       method,
-      headers,
-      ...(props.data && { data: props.data }),
+      headers: redactValue(headers) as Record<string, string>,
+      ...(props.data && { data: redactBody(props.data) }),
     }
 
-    console.log(`[Bluelink] ${method} ${props.url}`, JSON.stringify(this.debugLastRequest))
+    console.log(`[Bluelink] ${method} ${redactUrl(props.url)}`, JSON.stringify(this.debugLastRequest))
 
     try {
       const response = await fetch(props.url, {
@@ -438,7 +480,10 @@ export class Bluelink {
         json = await response.text()
       }
 
-      console.log(`[Bluelink] response ${response.status}`, !props.notJSON ? JSON.stringify(json) : 'text')
+      console.log(
+        `[Bluelink] response ${response.status}`,
+        !props.notJSON ? JSON.stringify(redactValue(json)) : 'text',
+      )
 
       const checkResponse = props.validResponseFunction(resp, json)
       if (!props.noRetry && checkResponse.retry && !props.noAuth) {

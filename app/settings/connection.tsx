@@ -15,14 +15,14 @@ import { useRouter } from 'expo-router';
 import { useTheme } from '@/hooks/useTheme';
 import { ChipGroup } from '@/components/ChipGroup';
 import { Config, DEFAULT_CONFIG, SUPPORTED_REGIONS, SUPPORTED_MANUFACTURERS, getAuthMethod } from '@/src/config/types';
-import { loadConfig, saveConfig, clearConfig } from '@/src/storage/configStore';
+import { loadConfig, saveConfig } from '@/src/storage/configStore';
 import { useCarStore } from '@/src/store/carStore';
 
 export default function ConnectionScreen() {
   const router = useRouter();
   const t = useTheme();
   const {
-    connect, selectCar, switchVehicle, disconnect,
+    connect, selectCar, switchVehicle, resetAll,
     isLoading, error, needsWebviewAuth,
     bluelink, car, carOptions,
   } = useCarStore();
@@ -73,8 +73,7 @@ export default function ConnectionScreen() {
         text: 'Disconnect',
         style: 'destructive',
         onPress: async () => {
-          disconnect();
-          await clearConfig();
+          await resetAll();
           setConfig(DEFAULT_CONFIG);
         },
       },
@@ -166,7 +165,13 @@ export default function ConnectionScreen() {
               label: r.charAt(0).toUpperCase() + r.slice(1),
               value: r,
             }))}
-            onSelect={(v) => updateAuth('region', v)}
+            onSelect={(v) => {
+              setConfig((prev) => ({
+                ...prev,
+                auth: { ...prev.auth, region: v },
+                ...(v === 'usa' && !isConnected ? { tempType: 'F', distanceUnit: 'mi' } : {}),
+              }));
+            }}
             t={t}
           />
         </View>

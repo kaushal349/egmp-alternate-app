@@ -21,13 +21,36 @@ const API_DOMAINS: Record<string, string> = {
   kia: 'https://api.owners.kia.com/apigw/v1/',
 }
 
+function parseHyundaiDateTime(raw: unknown): Date {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    // Hyundai USA often returns YYYYMMDDHHmmss (UTC)
+    if (/^\d{14}$/.test(trimmed)) {
+      const year = Number(trimmed.slice(0, 4))
+      const month = Number(trimmed.slice(4, 6)) - 1
+      const day = Number(trimmed.slice(6, 8))
+      const hour = Number(trimmed.slice(8, 10))
+      const min = Number(trimmed.slice(10, 12))
+      const sec = Number(trimmed.slice(12, 14))
+      return new Date(Date.UTC(year, month, day, hour, min, sec))
+    }
+    const parsed = new Date(trimmed)
+    if (!Number.isNaN(parsed.getTime())) return parsed
+  } else if (typeof raw === 'number' && !Number.isNaN(raw)) {
+    return new Date(raw)
+  }
+  return new Date()
+}
+
 export class BluelinkUSA extends Bluelink {
   private carVin: string | undefined
   private carId: string | undefined
+  private carModelYear: string | undefined
+  private carOdometer: number | undefined
 
   constructor(config: Config, statusCheckInterval?: number) {
     super(config)
-    this.distanceUnit = 'mi'
+    this.distanceUnit = config.distanceUnit || 'mi'
     this.apiDistanceUnit = 'mi'
     this.apiDomain = config.manufacturer
       ? this.getApiDomain(config.manufacturer, API_DOMAINS, DEFAULT_API_DOMAIN)
@@ -62,11 +85,12 @@ export class BluelinkUSA extends Bluelink {
   }
 
   private carHeaders(): Record<string, string> {
+    const modelYear = this.cache?.car?.modelYear ?? this.carModelYear
     return {
       registrationId: this.cache ? this.cache.car.id : (this.carId ?? ''),
       VIN: this.cache ? this.cache.car.vin : (this.carVin ?? ''),
       'APPCLOUD-VIN': this.cache ? this.cache.car.vin : (this.carVin ?? ''),
-      gen: this.cache?.car ? (Number(this.cache.car.modelYear) >= 2025 ? '3' : '2') : '2',
+      gen: modelYear && Number(modelYear) >= 2025 ? '3' : '2',
     }
   }
 
@@ -78,10 +102,11 @@ export class BluelinkUSA extends Bluelink {
       validResponseFunction: this.requestResponseValid.bind(this),
     })
     if (this.requestResponseValid(resp.resp, resp.json).valid) {
+      const expiresIn = Number(resp.json.expires_in)
       return {
         accessToken: resp.json.access_token,
         refreshToken: resp.json.refresh_token,
-        expiry: Math.floor(Date.now() / 1000) + Number(resp.json.expires_in),
+        expiry: Math.floor(Date.now() / 1000) + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600),
       }
     }
     console.error('[USA] Login failed', JSON.stringify(resp.json))
@@ -96,10 +121,11 @@ export class BluelinkUSA extends Bluelink {
       validResponseFunction: this.requestResponseValid.bind(this),
     })
     if (this.requestResponseValid(resp.resp, resp.json).valid) {
+      const expiresIn = Number(resp.json.expires_in)
       return {
         accessToken: resp.json.access_token,
         refreshToken: resp.json.refresh_token,
-        expiry: Math.floor(Date.now() / 1000) + resp.json.expires_in,
+        expiry: Math.floor(Date.now() / 1000) + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600),
       }
     }
     return undefined
@@ -134,6 +160,8 @@ export class BluelinkUSA extends Bluelink {
       }
       this.carVin = vehicle.vin
       this.carId = vehicle.regid
+      this.carModelYear = vehicle.modelYear
+      this.carOdometer = vehicle.odometer ?? 0
       return {
         id: vehicle.regid,
         vin: vehicle.vin,
@@ -147,9 +175,19 @@ export class BluelinkUSA extends Bluelink {
   }
 
   protected returnCarStatus(status: any, forceUpdate: boolean, location?: Location): BluelinkStatus {
-    const lastRemoteCheck = new Date(status.dateTime)
+    const lastRemoteCheck = parseHyundaiDateTime(status?.dateTime)
+    const rawOdometer = status?.odometer || this.cache?.car?.odometer || this.carOdometer || 0
 
-    if (!status.evStatus) return this.defaultNoEVStatus(lastRemoteCheck, status, forceUpdate, undefined, undefined, location)
+    if (!status?.evStatus) {
+      return this.defaultNoEVStatus(
+        lastRemoteCheck,
+        status ?? {},
+        forceUpdate,
+        this.convertDistance(rawOdometer),
+        undefined,
+        location,
+      )
+    }
 
     let chargingPower = 0
     let isCharging = false
@@ -170,24 +208,26 @@ export class BluelinkUSA extends Bluelink {
       }
     }
 
+    const rawRange =
+      status.evStatus.drvDistance?.[0]?.rangeByFuel?.evModeRange?.value ??
+      status.evStatus.drvDistance?.[0]?.rangeByFuel?.totalAvailableRange?.value ??
+      0
+
     return {
       lastStatusCheck: Date.now(),
       lastRemoteStatusCheck: forceUpdate ? Date.now() : lastRemoteCheck.getTime(),
       isCharging,
-      isPluggedIn: status.evStatus.batteryPlugin > 0,
+      isPluggedIn: (status.evStatus.batteryPlugin ?? 0) > 0,
       chargingPower,
-      remainingChargeTimeMins: status.evStatus.remainTime2.atc.value,
-      range:
-        status.evStatus.drvDistance[0].rangeByFuel.evModeRange.value > 0
-          ? this.convertDistance(status.evStatus.drvDistance[0].rangeByFuel.evModeRange.value)
-          : this.cache?.status.range ?? 0,
-      locked: status.doorLock,
-      climate: status.airCtrlOn,
-      soc: status.evStatus.batteryStatus,
+      remainingChargeTimeMins: status.evStatus.remainTime2?.atc?.value ?? 0,
+      range: rawRange > 0 ? this.convertDistance(rawRange) : (this.cache?.status?.range ?? 0),
+      locked: Boolean(status.doorLock),
+      climate: Boolean(status.airCtrlOn),
+      soc: status.evStatus.batteryStatus ?? 0,
       twelveSoc: status.battery?.batSoc ?? 0,
-      odometer: this.convertDistance(status.odometer ?? 0),
-      location: location ?? this.cache?.status.location,
-      chargeLimit: chargeLimit.acPercent > 0 ? chargeLimit : this.cache?.status.chargeLimit,
+      odometer: this.convertDistance(rawOdometer),
+      location: location ?? this.cache?.status?.location,
+      chargeLimit: chargeLimit.acPercent > 0 ? chargeLimit : this.cache?.status?.chargeLimit,
     }
   }
 
