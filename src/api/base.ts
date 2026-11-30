@@ -62,7 +62,7 @@ export function parseUrlParams(url: string): Record<string, string> {
 }
 
 const SENSITIVE_KEY_PATTERN =
-  /pass(word)?|pin|secret|token|cookie|authorization|authentication|session|sid|otp(key)?|^xid$/i
+  /pass(word)?|pin|secret|token|cookie|authorization|authentication|session|sid|otp(key)?|^xid$|email|user_?name|user_?id|login_?id/i
 
 export function redactValue(value: unknown): unknown {
   if (Array.isArray(value)) {
