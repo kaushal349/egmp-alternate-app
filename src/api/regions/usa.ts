@@ -12,6 +12,7 @@ import {
   MAX_COMPLETION_POLLS,
   CHARGE_COMPLETION_POLLS,
   isNotEmptyObject,
+  redactValue,
 } from '../base'
 import { Config } from '../../config/types'
 
@@ -81,7 +82,8 @@ export class BluelinkUSA extends Bluelink {
     if (Object.hasOwn(resp, 'statusCode') && resp.statusCode === 200) {
       return { valid: true, retry: false }
     }
-    return { valid: false, retry: true }
+    const retry = resp.statusCode === 401 || resp.statusCode === 403
+    return { valid: false, retry }
   }
 
   private carHeaders(): Record<string, string> {
@@ -109,7 +111,7 @@ export class BluelinkUSA extends Bluelink {
         expiry: Math.floor(Date.now() / 1000) + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600),
       }
     }
-    console.error('[USA] Login failed', JSON.stringify(resp.json))
+    console.error('[USA] Login failed', JSON.stringify(redactValue(resp.json)))
     return undefined
   }
 
@@ -124,7 +126,7 @@ export class BluelinkUSA extends Bluelink {
       const expiresIn = Number(resp.json.expires_in)
       return {
         accessToken: resp.json.access_token,
-        refreshToken: resp.json.refresh_token,
+        refreshToken: resp.json.refresh_token || this.cache.token.refreshToken,
         expiry: Math.floor(Date.now() / 1000) + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600),
       }
     }
@@ -136,25 +138,27 @@ export class BluelinkUSA extends Bluelink {
     if (!vin && this.cache) vin = this.cache.car.vin
 
     const resp = await this.request({
-      url: this.apiDomain + `ac/v2/enrollment/details/${this.config.auth.username}`,
+      url: this.apiDomain + `ac/v2/enrollment/details/${encodeURIComponent(this.config.auth.username)}`,
       validResponseFunction: this.requestResponseValid.bind(this),
     })
 
     if (!this.requestResponseValid(resp.resp, resp.json).valid) {
-      throw Error(`Failed to retrieve vehicles: ${JSON.stringify(resp.json)}`)
+      throw Error(`Failed to retrieve vehicles: ${JSON.stringify(redactValue(resp.json))}`)
     }
 
-    if (resp.json.enrolledVehicleDetails.length > 1 && !vin) {
-      for (const vehicle of resp.json.enrolledVehicleDetails) {
+    const vehicles = Array.isArray(resp.json?.enrolledVehicleDetails) ? resp.json.enrolledVehicleDetails : []
+
+    if (vehicles.length > 1 && !vin) {
+      for (const vehicle of vehicles) {
         this.carOptions.push({ vin: vehicle.vehicleDetails.vin, nickName: vehicle.vehicleDetails.nickName, modelName: vehicle.vehicleDetails.modelCode, modelYear: vehicle.vehicleDetails.modelYear })
       }
       return undefined
     }
 
-    if (resp.json.enrolledVehicleDetails.length > 0) {
-      let vehicle = resp.json.enrolledVehicleDetails[0].vehicleDetails
+    if (vehicles.length > 0) {
+      let vehicle = vehicles[0].vehicleDetails
       if (vin) {
-        for (const v of resp.json.enrolledVehicleDetails) {
+        for (const v of vehicles) {
           if (v.vehicleDetails.vin === vin) { vehicle = v.vehicleDetails; break }
         }
       }

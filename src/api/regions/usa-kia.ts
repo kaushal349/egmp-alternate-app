@@ -32,7 +32,7 @@ export class BluelinkUSAKia extends Bluelink {
 
   constructor(config: Config, statusCheckInterval?: number, mfaInputCallback?: MFAInputCallback) {
     super(config)
-    this.distanceUnit = 'mi'
+    this.distanceUnit = config.distanceUnit || 'mi'
     this.apiDistanceUnit = 'mi'
     this.apiDomain = `https://${DEFAULT_API_DOMAIN}/apigw/v1/`
     this.statusCheckInterval = statusCheckInterval || DEFAULT_STATUS_CHECK_INTERVAL

@@ -83,6 +83,7 @@ export default function CommandsScreen() {
   const {
     bluelink,
     status,
+    configVersion,
     isCommandLoading,
     commandError,
     sendLock,
@@ -106,6 +107,13 @@ export default function CommandsScreen() {
   });
 
   useEffect(() => {
+    if (status?.chargeLimit) {
+      if (status.chargeLimit.acPercent > 0) setAcLimit(status.chargeLimit.acPercent);
+      if (status.chargeLimit.dcPercent > 0) setDcLimit(status.chargeLimit.dcPercent);
+    }
+  }, [status?.chargeLimit?.acPercent, status?.chargeLimit?.dcPercent]);
+
+  useEffect(() => {
     if (!bluelink) return;
     const cfg = bluelink.getConfig();
     loadClimateSettings().then((saved) => {
@@ -121,7 +129,7 @@ export default function CommandsScreen() {
         });
       }
     });
-  }, [bluelink]);
+  }, [bluelink, configVersion]);
 
   useEffect(() => {
     if (statusMessage) {

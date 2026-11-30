@@ -63,7 +63,7 @@ export default function SettingsIndex() {
           <View style={styles.menuItemText}>
             <Text style={[styles.menuItemTitle, { color: t.onSurface }]}>Preferences</Text>
             <Text style={[styles.menuItemSubtitle, { color: t.onSurfaceVariant }]}>
-              Temperature, distance, logging
+              Temperature and distance units
             </Text>
           </View>
         </View>

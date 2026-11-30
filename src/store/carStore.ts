@@ -1,11 +1,12 @@
 // Zustand store for car state management
 
 import { create } from 'zustand'
-import { Bluelink, BluelinkStatus, BluelinkCar, CarOption, ClimateRequest, ChargeLimit } from '../api/base'
+import { Bluelink, BluelinkStatus, BluelinkCar, CarOption, ClimateRequest, ChargeLimit, CACHE_KEY } from '../api/base'
 import { Config } from '../config/types'
 import { initRegionalBluelink } from '../api/bluelink'
 import { storageRemove } from '../storage/secureStore'
 import { clearConfig } from '../storage/configStore'
+import { clearClimateSettings } from '../storage/climateSettingsStore'
 import { clearStoredWebviewAuthResult } from '../api/regions/europe'
 import type { MFAInputCallback } from '../api/regions/usa-kia'
 import { friendlyError } from '../utils/errorMessages'
@@ -21,9 +22,10 @@ interface CarStore {
   error: string | null
   commandError: string | null
   needsWebviewAuth: boolean
+  configVersion: number
 
   // Actions
-  connect: (config: Config, mfaInputCallback?: MFAInputCallback) => Promise<void>
+  connect: (config: Config, mfaInputCallback?: MFAInputCallback, forceFreshLogin?: boolean) => Promise<void>
   selectCar: (vin: string, config: Config) => Promise<void>
   switchVehicle: (config: Config) => Promise<void>
   disconnect: () => void
@@ -51,10 +53,14 @@ export const useCarStore = create<CarStore>((set, get) => ({
   error: null,
   commandError: null,
   needsWebviewAuth: false,
+  configVersion: 0,
 
-  connect: async (config, mfaInputCallback) => {
+  connect: async (config, mfaInputCallback, forceFreshLogin = false) => {
     set({ isLoading: true, error: null, needsWebviewAuth: false })
     try {
+      if (forceFreshLogin) {
+        await storageRemove(CACHE_KEY)
+      }
       const bluelink = await initRegionalBluelink(config, true, mfaInputCallback)
       if (!bluelink) {
         set({ isLoading: false, error: 'Could not connect. Please check your credentials.' })
@@ -102,6 +108,7 @@ export const useCarStore = create<CarStore>((set, get) => ({
   selectCar: async (vin, config) => {
     set({ isLoading: true, error: null, carOptions: [] })
     try {
+      await storageRemove(CACHE_KEY)
       const configWithVin = { ...config, vin }
       const bluelink = await initRegionalBluelink(configWithVin, true)
       if (!bluelink) {
@@ -128,6 +135,7 @@ export const useCarStore = create<CarStore>((set, get) => ({
     const configWithoutVin = { ...config, vin: undefined }
     set({ car: null, status: null, carOptions: [], isLoading: true, error: null })
     try {
+      await storageRemove(CACHE_KEY)
       const bluelink = await initRegionalBluelink(configWithoutVin, true)
       if (!bluelink) {
         set({ isLoading: false, error: 'Could not load your vehicles. Please try again.' })
@@ -164,8 +172,9 @@ export const useCarStore = create<CarStore>((set, get) => ({
   },
 
   resetAll: async () => {
-    await storageRemove('egmp-bl-cache-egmp-alternate-app')
+    await storageRemove(CACHE_KEY)
     await clearConfig()
+    await clearClimateSettings()
     await clearStoredWebviewAuthResult()
     set({
       bluelink: null,
@@ -306,13 +315,14 @@ export const useCarStore = create<CarStore>((set, get) => ({
   },
 
   updateConfig: async (config) => {
-    const { bluelink } = get()
+    const { bluelink, configVersion } = get()
     if (!bluelink) return
     bluelink.updateConfig(config)
-    // Force refresh to re-convert values (e.g. range) with new units
+    set({ configVersion: configVersion + 1 })
+    // Re-fetch cached server status (without waking the vehicle) to re-convert distance units
     try {
       set({ isLoading: true, error: null })
-      const { car, status } = await bluelink.getStatus(true, true)
+      const { car, status } = await bluelink.getStatus(false, true)
       set({ car, status, isLoading: false })
     } catch (e: any) {
       console.error('[Bluelink] Refresh after config update failed:', e)

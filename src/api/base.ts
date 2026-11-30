@@ -43,7 +43,7 @@ export const DEFAULT_STATUS_CHECK_INTERVAL = 3600 * 1000
 export const MAX_COMPLETION_POLLS = 20
 export const CHARGE_COMPLETION_POLLS = 40
 const APP_CACHE_KEY = 'egmp-alternate-app'
-const CACHE_KEY = `egmp-bl-cache-${APP_CACHE_KEY}`
+export const CACHE_KEY = `egmp-bl-cache-${APP_CACHE_KEY}`
 
 // Utility: parse URL query parameters without a URL polyfill dependency
 export function parseUrlParams(url: string): Record<string, string> {
@@ -62,9 +62,9 @@ export function parseUrlParams(url: string): Record<string, string> {
 }
 
 const SENSITIVE_KEY_PATTERN =
-  /pass(word)?|pin|secret|token|cookie|authorization|authentication|session|sid/i
+  /pass(word)?|pin|secret|token|cookie|authorization|authentication|session|sid|otp(key)?|^xid$/i
 
-function redactValue(value: unknown): unknown {
+export function redactValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => redactValue(item))
   }
@@ -78,29 +78,35 @@ function redactValue(value: unknown): unknown {
   return value
 }
 
-function redactBody(body: string): string {
+export function redactBody(body: string): string {
   try {
     return JSON.stringify(redactValue(JSON.parse(body)))
   } catch {
     // Redact form-encoded key=value pairs if body is not JSON
     return body.replace(
-      /([^&=]*(?:pass(?:word)?|pin|secret|token|cookie)[^&=]*)=([^&]*)/gi,
+      /([^&=]*(?:pass(?:word)?|pin|secret|token|cookie|code|otp|xid)[^&=]*)=([^&]*)/gi,
       '$1=[REDACTED]',
     )
   }
 }
 
-function redactUrl(url: string): string {
+export function redactUrl(url: string): string {
   const qIdx = url.indexOf('?')
-  if (qIdx === -1) return url
-  const base = url.slice(0, qIdx)
+  const rawBase = qIdx === -1 ? url : url.slice(0, qIdx)
+  // Redact email-like path segments (e.g. /enrollment/details/user@example.com)
+  const base = rawBase.replace(/\/[^/]*(?:@|%40)[^/]*/gi, '/[REDACTED]')
+  if (qIdx === -1) return base
   const query = url
     .slice(qIdx + 1)
     .replace(
-      /([^&=]*(?:pass(?:word)?|pin|secret|token|code|cookie)[^&=]*)=([^&]*)/gi,
+      /([^&=]*(?:pass(?:word)?|pin|secret|token|code|cookie|otp|xid)[^&=]*)=([^&]*)/gi,
       '$1=[REDACTED]',
     )
   return `${base}?${query}`
+}
+
+function isVerboseLoggingEnabled(): boolean {
+  return typeof __DEV__ !== 'undefined' ? __DEV__ : true
 }
 
 export function isNotEmptyObject(obj: Record<string, any>): boolean {
@@ -149,7 +155,7 @@ export class Bluelink {
 
   protected async superInit(config: Config, refreshAuth: boolean, statusCheckInterval?: number) {
     this.vin = this.config.vin
-    this.statusCheckInterval = statusCheckInterval || DEFAULT_STATUS_CHECK_INTERVAL
+    this.statusCheckInterval = statusCheckInterval || this.statusCheckInterval || DEFAULT_STATUS_CHECK_INTERVAL
 
     const existingCache = await this.cacheExists()
     const cache = await this.loadCache()
@@ -220,7 +226,9 @@ export class Bluelink {
   protected getTimeZoneFull(): string {
     const offset = new Date().getTimezoneOffset()
     const o = Math.abs(offset)
-    return (offset < 0 ? '+' : '-') + ('0' + Math.floor(o / 60)).padStart(2, '0') + ':00'
+    const hours = String(Math.floor(o / 60)).padStart(2, '0')
+    const mins = String(o % 60).padStart(2, '0')
+    return (offset <= 0 ? '+' : '-') + `${hours}:${mins}`
   }
 
   protected getApiDomain(lookup: string, domains: Record<string, string>, _default: string): string {
@@ -340,9 +348,8 @@ export class Bluelink {
     return this.config
   }
 
-  public async deleteCache(all = false) {
+  public async deleteCache(_all = false) {
     await storageRemove(CACHE_KEY)
-    if (all) await storageRemove(CACHE_KEY)
   }
 
   protected async saveCache() {
@@ -418,21 +425,21 @@ export class Bluelink {
       'Accept-Language': 'en-US,en;q=0.9',
       ...(props.data &&
         !(props.headers && props.headers['Content-Type']) && {
-          'Content-Type': 'application/json',
-        }),
+        'Content-Type': 'application/json',
+      }),
       ...(!props.noAuth &&
         requestTokens?.accessToken && {
-          [this.authHeader]: props.authTokenOverride ? props.authTokenOverride : requestTokens.accessToken,
-        }),
+        [this.authHeader]: props.authTokenOverride ? props.authTokenOverride : requestTokens.accessToken,
+      }),
       ...(!props.noAuth &&
         requestTokens?.authCookie && {
-          Cookie: requestTokens.authCookie,
-        }),
+        Cookie: requestTokens.authCookie,
+      }),
       ...(!props.noAuth &&
         requestTokens?.authId &&
         this.authIdHeader && {
-          [this.authIdHeader]: requestTokens.authId,
-        }),
+        [this.authIdHeader]: requestTokens.authId,
+      }),
       ...(!props.disableAdditionalHeaders && this.getAdditionalHeaders()),
       ...props.headers,
     }
@@ -444,7 +451,9 @@ export class Bluelink {
       ...(props.data && { data: redactBody(props.data) }),
     }
 
-    console.log(`[Bluelink] ${method} ${redactUrl(props.url)}`, JSON.stringify(this.debugLastRequest))
+    if (isVerboseLoggingEnabled()) {
+      console.log(`[Bluelink] ${method} ${redactUrl(props.url)}`, JSON.stringify(this.debugLastRequest))
+    }
 
     try {
       const response = await fetch(props.url, {
@@ -480,10 +489,12 @@ export class Bluelink {
         json = await response.text()
       }
 
-      console.log(
-        `[Bluelink] response ${response.status}`,
-        !props.notJSON ? JSON.stringify(redactValue(json)) : 'text',
-      )
+      if (isVerboseLoggingEnabled()) {
+        console.log(
+          `[Bluelink] response ${response.status}`,
+          !props.notJSON ? JSON.stringify(redactValue(json)) : 'text',
+        )
+      }
 
       const checkResponse = props.validResponseFunction(resp, json)
       if (!props.noRetry && checkResponse.retry && !props.noAuth) {
@@ -493,7 +504,7 @@ export class Bluelink {
 
       return { resp, json, cookies }
     } catch (error) {
-      const errorString = `Request failed: ${props.url} — ${error}`
+      const errorString = `Request failed: ${redactUrl(props.url)} — ${error}`
       console.error(errorString)
       throw Error(errorString)
     }

@@ -1,7 +1,7 @@
 // Canada region — ported from egmp-bluelink-scriptable/src/lib/bluelink-regions/canada.ts
 // Changes: Keychain→SecureStore, Scriptable Request→fetch, DateFormatter→manual parsing, UUID→crypto
 
-import { Bluelink, BluelinkTokens, BluelinkCar, BluelinkStatus, ClimateRequest, ChargeLimit, Location, DEFAULT_STATUS_CHECK_INTERVAL, MAX_COMPLETION_POLLS, CHARGE_COMPLETION_POLLS, isNotEmptyObject } from '../base'
+import { Bluelink, BluelinkTokens, BluelinkCar, BluelinkStatus, ClimateRequest, ChargeLimit, Location, DEFAULT_STATUS_CHECK_INTERVAL, MAX_COMPLETION_POLLS, CHARGE_COMPLETION_POLLS, isNotEmptyObject, redactValue } from '../base'
 import { Config } from '../../config/types'
 
 const DEFAULT_API_DOMAIN = 'mybluelink.ca'
@@ -25,7 +25,7 @@ function parseCanadaDate(dateString: string): Date {
 export class BluelinkCanada extends Bluelink {
   constructor(config: Config, statusCheckInterval?: number) {
     super(config)
-    this.distanceUnit = 'km'
+    this.distanceUnit = config.distanceUnit || 'km'
     this.apiHost = config.manufacturer
       ? this.getApiDomain(config.manufacturer, API_DOMAINS, DEFAULT_API_DOMAIN)
       : DEFAULT_API_DOMAIN
@@ -116,7 +116,7 @@ export class BluelinkCanada extends Bluelink {
         authCookie: cookieValue,
       }
     }
-    console.error('[Canada] Login failed', JSON.stringify(resp.json))
+    console.error('[Canada] Login failed', JSON.stringify(redactValue(resp.json)))
     return undefined
   }
 

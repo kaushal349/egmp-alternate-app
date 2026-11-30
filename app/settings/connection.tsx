@@ -29,6 +29,7 @@ export default function ConnectionScreen() {
 
   const [config, setConfig] = useState<Config>(DEFAULT_CONFIG);
   const [loaded, setLoaded] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
   const authMethod = getAuthMethod(config.manufacturer, config.auth.region);
   const isConnected = bluelink !== null && car !== null;
   const needsCarSelection = carOptions.length > 0;
@@ -47,12 +48,36 @@ export default function ConnectionScreen() {
   }, [needsWebviewAuth]);
 
   const updateAuth = (key: keyof Config['auth'], value: string) => {
+    setValidationError(null);
     setConfig((prev) => ({ ...prev, auth: { ...prev.auth, [key]: value } }));
   };
 
   const handleConnect = async () => {
-    await saveConfig(config);
-    await connect(config);
+    if (!config.auth.region) {
+      setValidationError('Please select a region.');
+      return;
+    }
+    if (authMethod === 'refresh_token' && !config.auth.refreshToken?.trim()) {
+      setValidationError('Please enter your refresh token (or DEMO).');
+      return;
+    }
+    if (authMethod === 'credentials' && (!config.auth.username.trim() || !config.auth.password)) {
+      setValidationError('Please enter your username/email and password.');
+      return;
+    }
+    setValidationError(null);
+    const cleanedConfig: Config = {
+      ...config,
+      auth: {
+        ...config.auth,
+        username: config.auth.username.trim(),
+        refreshToken: config.auth.refreshToken?.trim(),
+      },
+      vin: config.vin?.trim() || undefined,
+    };
+    setConfig(cleanedConfig);
+    await saveConfig(cleanedConfig);
+    await connect(cleanedConfig, undefined, true);
   };
 
   const handleSelectCar = async (vin: string) => {
@@ -166,10 +191,13 @@ export default function ConnectionScreen() {
               value: r,
             }))}
             onSelect={(v) => {
+              setValidationError(null);
               setConfig((prev) => ({
                 ...prev,
                 auth: { ...prev.auth, region: v },
-                ...(v === 'usa' && !isConnected ? { tempType: 'F', distanceUnit: 'mi' } : {}),
+                ...(v === 'usa' && !isConnected
+                  ? { tempType: 'F', distanceUnit: 'mi', climateTempCold: 66, climateTempWarm: 71 }
+                  : {}),
               }));
             }}
             t={t}
@@ -297,10 +325,10 @@ export default function ConnectionScreen() {
       )}
 
       {/* Error */}
-      {error && (
+      {(validationError || error) && (
         <View style={[styles.errorBanner, { backgroundColor: t.errorContainer }]}>
           <MaterialCommunityIcons name="alert-circle" size={18} color={t.error} />
-          <Text style={[styles.errorText, { color: t.error }]}>{error}</Text>
+          <Text style={[styles.errorText, { color: t.error }]}>{validationError || error}</Text>
         </View>
       )}
 

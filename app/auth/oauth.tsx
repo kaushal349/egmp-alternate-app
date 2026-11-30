@@ -18,16 +18,8 @@ export default function OAuthScreen() {
   const manufacturer = bluelink?.getConfig().manufacturer ?? 'hyundai';
   const authUrls = getEuropeAuthUrls(manufacturer);
 
-  if (!authUrls) {
-    return (
-      <View style={styles.center}>
-        <Text>OAuth not required for this manufacturer.</Text>
-      </View>
-    );
-  }
-
   const handleCallback = useCallback((url: string) => {
-    if (handled.current) return;
+    if (!authUrls || handled.current) return;
     if (url.startsWith(authUrls.callbackUrl) && url.includes('code=')) {
       handled.current = true;
       console.log('[OAuth] Got callback with code');
@@ -40,6 +32,14 @@ export default function OAuthScreen() {
       });
     }
   }, [authUrls, router, bluelink, connect]);
+
+  if (!authUrls) {
+    return (
+      <View style={styles.center}>
+        <Text>OAuth not required for this manufacturer.</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>

@@ -1,5 +1,9 @@
 import { useCarStore } from '@/src/store/carStore'
 import { initRegionalBluelink } from '@/src/api/bluelink'
+import { CACHE_KEY } from '@/src/api/base'
+import { storageRemove } from '@/src/storage/secureStore'
+import { clearConfig } from '@/src/storage/configStore'
+import { clearClimateSettings } from '@/src/storage/climateSettingsStore'
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -7,6 +11,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 jest.mock('@/src/api/bluelink')
 jest.mock('@/src/storage/secureStore')
 jest.mock('@/src/storage/configStore')
+jest.mock('@/src/storage/climateSettingsStore')
 jest.mock('@/src/api/regions/europe')
 
 const mockInitRegionalBluelink = initRegionalBluelink as jest.MockedFunction<
@@ -58,6 +63,7 @@ const initialState = {
   error: null,
   commandError: null,
   needsWebviewAuth: false,
+  configVersion: 0,
 }
 
 function createMockBluelink(overrides: Record<string, any> = {}) {
@@ -67,6 +73,7 @@ function createMockBluelink(overrides: Record<string, any> = {}) {
     getCarOptions: jest.fn().mockReturnValue([]),
     getCachedStatus: jest.fn().mockReturnValue({ car: mockCar, status: mockStatus }),
     getStatus: jest.fn().mockResolvedValue({ car: mockCar, status: mockStatus }),
+    updateConfig: jest.fn(),
     sendLock: jest.fn().mockResolvedValue({ isSuccess: true, data: mockStatus }),
     sendUnlock: jest.fn().mockResolvedValue({ isSuccess: true, data: mockStatus }),
     sendStartCharge: jest.fn().mockResolvedValue({ isSuccess: true, data: mockStatus }),
@@ -277,6 +284,52 @@ describe('carStore', () => {
       useCarStore.setState({ commandError: 'some error' })
       useCarStore.getState().clearCommandError()
       expect(useCarStore.getState().commandError).toBeNull()
+    })
+  })
+
+  describe('cache invalidation & preferences update', () => {
+    it('clears cached session when connect() is called with forceFreshLogin=true', async () => {
+      const mockBl = createMockBluelink()
+      mockInitRegionalBluelink.mockResolvedValue(mockBl)
+
+      await useCarStore.getState().connect(mockConfig, undefined, true)
+
+      expect(storageRemove).toHaveBeenCalledWith(CACHE_KEY)
+      expect(mockInitRegionalBluelink).toHaveBeenCalledWith(mockConfig, true, undefined)
+    })
+
+    it('clears cached session before switchVehicle() and selectCar()', async () => {
+      const mockBl = createMockBluelink()
+      mockInitRegionalBluelink.mockResolvedValue(mockBl)
+
+      await useCarStore.getState().switchVehicle(mockConfig)
+      expect(storageRemove).toHaveBeenCalledWith(CACHE_KEY)
+
+      jest.clearAllMocks()
+      mockInitRegionalBluelink.mockResolvedValue(mockBl)
+
+      await useCarStore.getState().selectCar('VIN999', mockConfig)
+      expect(storageRemove).toHaveBeenCalledWith(CACHE_KEY)
+    })
+
+    it('updateConfig() increments configVersion and refreshes without waking vehicle', async () => {
+      const mockBl = createMockBluelink()
+      useCarStore.setState({ bluelink: mockBl, car: mockCar as any, configVersion: 0 })
+
+      const updatedConfig = { ...mockConfig, tempType: 'F' as const, distanceUnit: 'mi' as const }
+      await useCarStore.getState().updateConfig(updatedConfig)
+
+      expect(mockBl.updateConfig).toHaveBeenCalledWith(updatedConfig)
+      expect(mockBl.getStatus).toHaveBeenCalledWith(false, true)
+      expect(useCarStore.getState().configVersion).toBe(1)
+    })
+
+    it('resetAll() clears cache, config, and climate settings', async () => {
+      await useCarStore.getState().resetAll()
+
+      expect(storageRemove).toHaveBeenCalledWith(CACHE_KEY)
+      expect(clearConfig).toHaveBeenCalled()
+      expect(clearClimateSettings).toHaveBeenCalled()
     })
   })
 })

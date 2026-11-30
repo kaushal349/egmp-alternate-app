@@ -1,4 +1,4 @@
-import { storageGet, storageSet } from './secureStore'
+import { storageGet, storageSet, storageRemove } from './secureStore'
 
 export interface ClimateSettings {
   temp: number
@@ -23,4 +23,8 @@ export async function loadClimateSettings(): Promise<ClimateSettings | null> {
 
 export async function saveClimateSettings(settings: ClimateSettings): Promise<void> {
   await storageSet(CLIMATE_SETTINGS_KEY, JSON.stringify(settings))
+}
+
+export async function clearClimateSettings(): Promise<void> {
+  await storageRemove(CLIMATE_SETTINGS_KEY)
 }
